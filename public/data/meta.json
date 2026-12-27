@@ -1,0 +1,17 @@
+{
+  "generatedAt": "2026-12-27T00:10:47.690Z",
+  "startDate": "2026-12-26",
+  "endDate": "2027-01-22",
+  "pfrLastRefreshed": "2026-12-24 21:39:28.471812",
+  "tplLastRefreshed": "2026-12-15 20:10:52.897398",
+  "counts": {
+    "totalSessions": 7752,
+    "pfrSessions": 7167,
+    "tplSessions": 585,
+    "tplDropInSessions": 390,
+    "venues": 275,
+    "pfrVenues": 188,
+    "tplVenues": 87,
+    "programs": 28
+  }
+}
