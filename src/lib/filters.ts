@@ -174,12 +174,37 @@ export function matchesAgeFilter(
   }
 }
 
+export function toggleCategorySelection(selected: Category[], category: Category): Category[] {
+  const next = selected.includes(category)
+    ? selected.filter((c) => c !== category)
+    : CATEGORIES.filter((c) => c === category || selected.includes(c));
+  // If every category is selected individually, normalize back to empty (= All)
+  return next.length === CATEGORIES.length ? [] : next;
+}
+
+export function parseCategoriesParam(raw: string | null): Category[] {
+  if (!raw) return [];
+  const wanted = new Set(
+    raw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const matched = CATEGORIES.filter((c) => wanted.has(c.toLowerCase()));
+  return matched.length === CATEGORIES.length ? [] : matched;
+}
+
+export function serializeCategoriesParam(categories: Category[]): string | null {
+  if (categories.length === 0 || categories.length === CATEGORIES.length) return null;
+  return CATEGORIES.filter((c) => categories.includes(c)).join(',');
+}
+
 export interface SessionFilterOptions {
   sourceFilter: SourceFilter;
   dropInOnly: boolean;
   kidAges: number[];
   agePreset: AgePreset;
-  category?: Category | 'all';
+  categories?: Category[];
   programSlug?: string | 'all';
   date?: string;
   timeSlot?: TimeSlot | 'all';
@@ -203,7 +228,9 @@ export function filterSessions(
   return sessions.filter((s) => {
     if (opts.sourceFilter !== 'all' && s.source !== opts.sourceFilter) return false;
     if (opts.dropInOnly && !s.dropIn) return false;
-    if (opts.category && opts.category !== 'all' && s.category !== opts.category) return false;
+    if (opts.categories && opts.categories.length > 0 && !opts.categories.includes(s.category)) {
+      return false;
+    }
     if (opts.programSlug && opts.programSlug !== 'all' && s.programSlug !== opts.programSlug) return false;
     if (opts.date && s.date !== opts.date) return false;
     if (opts.timeSlot && opts.timeSlot !== 'all' && getTimeSlot(s.startMin) !== opts.timeSlot) return false;

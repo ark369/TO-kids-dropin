@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Check } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
   CATEGORIES,
   CATEGORY_META,
   filterSessions,
   formatShortRange,
+  parseCategoriesParam,
+  serializeCategoriesParam,
+  toggleCategorySelection,
 } from '../lib/filters';
 import type { Category } from '../types';
 import { ScheduleExplorer } from '../components/ScheduleExplorer';
@@ -34,10 +37,20 @@ export function HomePage() {
   }, [meta, todayIso]);
 
   const selectedDate = searchParams.get('date') || defaultDate;
-  const [selectedCategory, setSelectedCategory] = useState<Category | 'all'>('all');
+  const selectedCategories = useMemo(
+    () => parseCategoriesParam(searchParams.get('categories')),
+    [searchParams]
+  );
 
   useEffect(() => {
     document.title = 'TO Kids Drop-In — Toronto Kids & Family Drop-In Programs';
+  }, []);
+
+  // Scroll smoothly to schedule if arriving from a deep link with #schedule
+  useEffect(() => {
+    if (window.location.hash === '#schedule') {
+      scheduleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }, []);
 
   // Sessions matching global parent filters (source, drop-in, kid ages)
@@ -78,9 +91,19 @@ export function HomePage() {
     setSearchParams(next, { replace: true });
   }
 
-  function handleCategoryCardClick(cat: Category) {
-    setSelectedCategory(cat);
-    scheduleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  function handleCategoriesChange(nextCategories: Category[]) {
+    const next = new URLSearchParams(searchParams);
+    const serialized = serializeCategoriesParam(nextCategories);
+    if (serialized) {
+      next.set('categories', serialized);
+    } else {
+      next.delete('categories');
+    }
+    setSearchParams(next, { replace: true });
+  }
+
+  function handleCategoryCardToggle(cat: Category) {
+    handleCategoriesChange(toggleCategorySelection(selectedCategories, cat));
   }
 
   return (
@@ -127,27 +150,54 @@ export function HomePage() {
         )}
       </section>
 
-      {/* Browse by Activity */}
+      {/* Browse by Activity (multi-select toggle cards) */}
       <section aria-labelledby="browse-activity-heading" className="space-y-3">
-        <h2
-          id="browse-activity-heading"
-          className="text-sm font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400"
-        >
-          Browse by activity
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2
+              id="browse-activity-heading"
+              className="text-sm font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+            >
+              Filter by activity
+            </h2>
+            <span className="text-xs text-slate-400 dark:text-slate-500">
+              (pick one or more, or leave unselected for all)
+            </span>
+          </div>
+          {selectedCategories.length > 0 && (
+            <div className="flex items-center gap-3 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => handleCategoriesChange([])}
+                className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+              >
+                Show all activities
+              </button>
+              <button
+                type="button"
+                onClick={() => scheduleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                className="text-teal-700 hover:underline dark:text-teal-400"
+              >
+                Jump to schedule &darr;
+              </button>
+            </div>
+          )}
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {CATEGORIES.map((cat) => {
             const info = CATEGORY_META[cat];
             const count = countsByCategory.get(cat) ?? 0;
-            const active = selectedCategory === cat;
+            const active = selectedCategories.includes(cat);
             return (
               <button
                 key={cat}
+                id={`home-category-card-${cat.toLowerCase().replace(/[^a-z]+/g, '-')}`}
                 type="button"
-                onClick={() => handleCategoryCardClick(cat)}
+                aria-pressed={active}
+                onClick={() => handleCategoryCardToggle(cat)}
                 className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition-all ${
                   active
-                    ? 'border-teal-500 bg-teal-50/70 shadow-xs dark:border-teal-600 dark:bg-teal-950/40'
+                    ? 'border-teal-600 bg-teal-50/80 shadow-xs ring-1 ring-teal-500/30 dark:border-teal-500 dark:bg-teal-950/50'
                     : 'border-slate-200/90 bg-white hover:border-teal-300 hover:shadow-xs dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-700'
                 }`}
               >
@@ -156,9 +206,16 @@ export function HomePage() {
                     <span className="text-2xl" aria-hidden="true">
                       {info.emoji}
                     </span>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {count.toLocaleString()}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {active && (
+                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal-600 text-white">
+                          <Check className="h-3 w-3 stroke-[3]" />
+                        </span>
+                      )}
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {count.toLocaleString()}
+                      </span>
+                    </div>
                   </div>
                   <div className="mt-2.5 text-sm font-extrabold text-slate-900 dark:text-white">
                     {cat}
@@ -222,7 +279,8 @@ export function HomePage() {
           selectedDate={selectedDate}
           onDateChange={handleDateChange}
           showCategoryFilter
-          initialCategory={selectedCategory}
+          selectedCategories={selectedCategories}
+          onCategoriesChange={handleCategoriesChange}
         />
       </section>
     </div>

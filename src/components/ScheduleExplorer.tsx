@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownUp,
+  Check,
   ChevronLeft,
   ChevronRight,
   List,
@@ -14,10 +15,12 @@ import { useApp } from '../context/AppContext';
 import {
   buildDateWindow,
   CATEGORIES,
+  CATEGORY_META,
   DISTRICTS,
   filterSessions,
   formatDateHeading,
   getTimeSlot,
+  toggleCategorySelection,
 } from '../lib/filters';
 import { getVenueDistanceKm } from '../lib/geo';
 import type { Category, Session, SortMode, TimeSlot, Venue } from '../types';
@@ -34,7 +37,9 @@ interface ScheduleExplorerProps {
   hideProgramLink?: boolean;
   hideVenueLink?: boolean;
   hideVenueFilters?: boolean;
-  initialCategory?: Category | 'all';
+  /** Controlled multi-category selection (empty array = All categories) */
+  selectedCategories?: Category[];
+  onCategoriesChange?: (categories: Category[]) => void;
 }
 
 const TIME_SLOTS: { id: TimeSlot; label: string }[] = [
@@ -51,7 +56,8 @@ export function ScheduleExplorer({
   hideProgramLink = false,
   hideVenueLink = false,
   hideVenueFilters = false,
-  initialCategory = 'all',
+  selectedCategories: controlledCategories,
+  onCategoriesChange,
 }: ScheduleExplorerProps) {
   const {
     meta,
@@ -67,7 +73,7 @@ export function ScheduleExplorer({
   } = useApp();
 
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
-  const [category, setCategory] = useState<Category | 'all'>(initialCategory);
+  const [internalCategories, setInternalCategories] = useState<Category[]>([]);
   const [timeSlot, setTimeSlot] = useState<TimeSlot | 'all'>('all');
   const [district, setDistrict] = useState<string>('all');
   const [venueId, setVenueId] = useState<string>('all');
@@ -78,9 +84,17 @@ export function ScheduleExplorer({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [venueSearch, setVenueSearch] = useState('');
 
-  useEffect(() => {
-    setCategory(initialCategory);
-  }, [initialCategory]);
+  const activeCategories = controlledCategories ?? internalCategories;
+  const setCategories = (next: Category[]) => {
+    if (onCategoriesChange) {
+      onCategoriesChange(next);
+    } else {
+      setInternalCategories(next);
+    }
+  };
+  const handleToggleCategory = (cat: Category) => {
+    setCategories(toggleCategorySelection(activeCategories, cat));
+  };
 
   // Default to distance sort automatically when user sets a location for the first time
   useEffect(() => {
@@ -96,15 +110,14 @@ export function ScheduleExplorer({
     return buildDateWindow(meta.startDate, meta.endDate);
   }, [meta, selectedDate]);
 
-  // Sessions matching all non-date filters (used to compute live per-date counts on the 28-day strip)
-  const matchingAcrossDates = useMemo(
+  // Sessions matching all non-date, non-category filters (used for live category pill counts on selectedDate)
+  const matchingWithoutCategory = useMemo(
     () =>
       filterSessions(scopedSessions, venueById, {
         sourceFilter,
         dropInOnly,
         kidAges,
         agePreset,
-        category: showCategoryFilter ? category : 'all',
         timeSlot,
         district: hideVenueFilters ? 'all' : district,
         venueId: hideVenueFilters ? 'all' : venueId,
@@ -122,8 +135,6 @@ export function ScheduleExplorer({
       dropInOnly,
       kidAges,
       agePreset,
-      showCategoryFilter,
-      category,
       timeSlot,
       hideVenueFilters,
       district,
@@ -136,6 +147,24 @@ export function ScheduleExplorer({
       nowMinutes,
     ]
   );
+
+  // Per-category counts for the currently selected date (so parents see what's available before toggling)
+  const categoryCountsForDay = useMemo(() => {
+    const map = new Map<Category, number>();
+    let total = 0;
+    for (const s of matchingWithoutCategory) {
+      if (s.date !== selectedDate) continue;
+      total += 1;
+      map.set(s.category, (map.get(s.category) ?? 0) + 1);
+    }
+    return { map, total };
+  }, [matchingWithoutCategory, selectedDate]);
+
+  // Apply multi-category filter across all dates for the 28-day strip counts
+  const matchingAcrossDates = useMemo(() => {
+    if (!showCategoryFilter || activeCategories.length === 0) return matchingWithoutCategory;
+    return matchingWithoutCategory.filter((s) => activeCategories.includes(s.category));
+  }, [matchingWithoutCategory, showCategoryFilter, activeCategories]);
 
   const countsByDate = useMemo(() => {
     const map = new Map<string, number>();
@@ -243,34 +272,64 @@ export function ScheduleExplorer({
       {/* Controls toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Category inline filter (on Home / Venues) */}
+          {/* Multi-select category inline filter (on Home / Venues) */}
           {showCategoryFilter && (
-            <div className="flex flex-wrap items-center gap-1">
+            <div role="group" aria-label="Filter by activity categories" className="flex flex-wrap items-center gap-1.5">
               <button
+                id="schedule-cat-all"
                 type="button"
-                onClick={() => setCategory('all')}
-                className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  category === 'all'
+                aria-pressed={activeCategories.length === 0}
+                onClick={() => setCategories([])}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
+                  activeCategories.length === 0
                     ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                 }`}
               >
-                All
-              </button>
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategory(cat)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    category === cat
-                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                <span>All</span>
+                <span
+                  className={`text-[11px] ${
+                    activeCategories.length === 0
+                      ? 'text-slate-300 dark:text-slate-600'
+                      : 'text-slate-400 dark:text-slate-500'
                   }`}
                 >
-                  {cat}
-                </button>
-              ))}
+                  {categoryCountsForDay.total}
+                </span>
+              </button>
+              {CATEGORIES.map((cat) => {
+                const selected = activeCategories.includes(cat);
+                const count = categoryCountsForDay.map.get(cat) ?? 0;
+                const info = CATEGORY_META[cat];
+                return (
+                  <button
+                    key={cat}
+                    id={`schedule-cat-${cat.toLowerCase().replace(/[^a-z]+/g, '-')}`}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleToggleCategory(cat)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      selected
+                        ? 'bg-teal-600 text-white shadow-2xs'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:bg-teal-50/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-teal-700'
+                    }`}
+                  >
+                    {selected ? (
+                      <Check className="h-3 w-3 stroke-[3]" aria-hidden="true" />
+                    ) : (
+                      <span aria-hidden="true">{info.emoji}</span>
+                    )}
+                    <span>{cat}</span>
+                    <span
+                      className={`text-[11px] ${
+                        selected ? 'text-teal-100' : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -395,7 +454,12 @@ export function ScheduleExplorer({
             {formatDateHeading(selectedDate, todayIso)}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {daySessions.length} {daySessions.length === 1 ? 'session' : 'sessions'} matching your filters
+            {daySessions.length} {daySessions.length === 1 ? 'session' : 'sessions'}
+            {showCategoryFilter && activeCategories.length > 0
+              ? ` · ${activeCategories.join(', ')}`
+              : showCategoryFilter
+                ? ' · All categories'
+                : ' matching your filters'}
             {userLocation && sortMode === 'distance' && viewMode === 'list' ? ' · sorted nearest first' : ''}
           </p>
         </div>
@@ -537,6 +601,57 @@ export function ScheduleExplorer({
                 </div>
               </div>
 
+              {/* Categories (multi-select) */}
+              {showCategoryFilter && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Categories (multi-select)
+                    </span>
+                    {activeCategories.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCategories([])}
+                        className="text-xs font-semibold text-teal-600 hover:underline dark:text-teal-400"
+                      >
+                        All
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCategories([])}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        activeCategories.length === 0
+                          ? 'bg-teal-600 text-white'
+                          : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      All categories
+                    </button>
+                    {CATEGORIES.map((cat) => {
+                      const selected = activeCategories.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => handleToggleCategory(cat)}
+                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${
+                            selected
+                              ? 'bg-teal-600 text-white'
+                              : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {selected ? <Check className="h-3 w-3 stroke-[3]" /> : <span>{CATEGORY_META[cat].emoji}</span>}
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* District / Area */}
               {!hideVenueFilters && (
                 <div className="space-y-2">
@@ -646,6 +761,7 @@ export function ScheduleExplorer({
               <button
                 type="button"
                 onClick={() => {
+                  setCategories([]);
                   setDistrict('all');
                   setVenueId('all');
                   setFavouritesOnly(false);

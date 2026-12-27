@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { lookupTorontoPostalCode } from '../src/data/torontoFsa';
 import { distanceKm, formatDistance } from '../src/lib/geo';
-import { filterSessions, matchesAgeFilter } from '../src/lib/filters';
+import {
+  filterSessions,
+  matchesAgeFilter,
+  parseCategoriesParam,
+  serializeCategoriesParam,
+  toggleCategorySelection,
+} from '../src/lib/filters';
 import type { Session, Venue } from '../src/types';
 
 describe('Toronto postal code FSA lookup & distance', () => {
@@ -154,5 +160,42 @@ describe('Exact kid age & session filtering', () => {
       favouriteVenues: new Set(['tpl-1']),
     });
     expect(favs.map((s) => s.id)).toEqual(['2']);
+
+    const swimAndLibrary = filterSessions(all, venueById, {
+      sourceFilter: 'all',
+      dropInOnly: false,
+      kidAges: [],
+      agePreset: 'all',
+      categories: ['Swim', 'Library'],
+    });
+    expect(swimAndLibrary.map((s) => s.id)).toEqual(['1', '2']);
+
+    const allCats = filterSessions(all, venueById, {
+      sourceFilter: 'all',
+      dropInOnly: false,
+      kidAges: [],
+      agePreset: 'all',
+      categories: [],
+    });
+    expect(allCats.map((s) => s.id)).toEqual(['1', '2', '3']);
+  });
+
+  it('toggles, normalizes, and serializes multi-category selections cleanly', () => {
+    let sel = toggleCategorySelection([], 'Library');
+    expect(sel).toEqual(['Library']);
+
+    sel = toggleCategorySelection(sel, 'Swim');
+    expect(sel).toEqual(['Swim', 'Library']); // canonical CATEGORIES order
+    expect(serializeCategoriesParam(sel)).toBe('Swim,Library');
+    expect(parseCategoriesParam('library, swim')).toEqual(['Swim', 'Library']);
+
+    // Selecting all 5 individually normalizes back to [] (= All)
+    let allFive = toggleCategorySelection(sel, 'Skate');
+    allFive = toggleCategorySelection(allFive, 'Sports');
+    allFive = toggleCategorySelection(allFive, 'Play & Arts');
+    expect(allFive).toEqual([]);
+    expect(serializeCategoriesParam([])).toBeNull();
+    expect(parseCategoriesParam('Swim,Skate,Sports,Play & Arts,Library')).toEqual([]);
   });
 });
+

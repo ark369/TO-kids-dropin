@@ -73,21 +73,30 @@ export function ProgramDetailPage() {
       </nav>
 
       {/* Title Header */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-3xl" aria-hidden="true">
-            {program.emoji}
-          </span>
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
-            {program.title}
-          </h1>
-          <span className={`rounded-full px-3 py-1 text-xs font-bold ${catMeta.badgeClass}`}>
-            {program.category}
-          </span>
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-3xl" aria-hidden="true">
+              {program.emoji}
+            </span>
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+              {program.title}
+            </h1>
+            <span className={`rounded-full px-3 py-1 text-xs font-bold ${catMeta.badgeClass}`}>
+              {program.category}
+            </span>
+          </div>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            {scopedSessions.length.toLocaleString()} scheduled sessions across Toronto over the next 4 weeks.
+          </p>
         </div>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          {scopedSessions.length.toLocaleString()} scheduled sessions across Toronto over the next 4 weeks.
-        </p>
+
+        <Link
+          to={`/?date=${selectedDate}#schedule`}
+          className="inline-flex items-center gap-1 self-start rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:border-teal-300 hover:bg-teal-50/60 hover:text-teal-800 sm:self-auto dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+        >
+          See all activities on this day &rarr;
+        </Link>
       </div>
 
       {/* Full Schedule Explorer (List + Map + Filters) */}

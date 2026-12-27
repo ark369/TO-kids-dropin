@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, LayoutGrid, List, MapPin, Search } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowRight, CalendarDays, Check, LayoutGrid, List, MapPin, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
   CATEGORIES,
@@ -8,6 +8,9 @@ import {
   filterSessions,
   formatMinutes,
   formatShortRange,
+  parseCategoriesParam,
+  serializeCategoriesParam,
+  toggleCategorySelection,
 } from '../lib/filters';
 import { formatDistance, getVenueDistanceKm } from '../lib/geo';
 import type { Category, ProgramSummary, Session } from '../types';
@@ -36,9 +39,25 @@ export function ProgramsPage() {
     clearRecentPrograms,
   } = useApp();
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<Category | 'all'>('all');
   const [layout, setLayout] = useState<'list' | 'compact'>('list');
+
+  const selectedCategories = useMemo(
+    () => parseCategoriesParam(searchParams.get('categories')),
+    [searchParams]
+  );
+
+  function setSelectedCategories(nextCats: Category[]) {
+    const next = new URLSearchParams(searchParams);
+    const serialized = serializeCategoriesParam(nextCats);
+    if (serialized) {
+      next.set('categories', serialized);
+    } else {
+      next.delete('categories');
+    }
+    setSearchParams(next, { replace: true });
+  }
 
   useEffect(() => {
     document.title = 'All Kids Drop-In Programs in Toronto — TO Kids Drop-In';
@@ -55,8 +74,8 @@ export function ProgramsPage() {
     [sessions, venueById, sourceFilter, dropInOnly, kidAges, agePreset]
   );
 
-  // Compute live per-program stats (respecting kid ages, source, drop-in toggle, and nearest next session)
-  const programStats = useMemo(() => {
+  // Compute live per-program stats before category filtering so category pill counts stay accurate
+  const allMatchingPrograms = useMemo(() => {
     const bySlug = new Map<string, Session[]>();
     for (const s of filteredSessions) {
       let arr = bySlug.get(s.programSlug);
@@ -71,7 +90,6 @@ export function ProgramsPage() {
     const list: ProgramStats[] = [];
 
     for (const p of programs) {
-      if (selectedCategory !== 'all' && p.category !== selectedCategory) continue;
       if (q && !p.title.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) continue;
 
       const matching = bySlug.get(p.slug) ?? [];
@@ -87,7 +105,6 @@ export function ProgramsPage() {
       let nextSession: Session | null = null;
       if (upcoming.length > 0) {
         if (userLocation) {
-          // Prefer earliest date, then closest venue on that date
           const firstDate = upcoming[0].date;
           const sameDay = upcoming.filter((s) => s.date === firstDate);
           sameDay.sort(
@@ -111,11 +128,24 @@ export function ProgramsPage() {
     }
 
     return list;
-  }, [filteredSessions, programs, selectedCategory, query, todayIso, nowMinutes, userLocation, venueById]);
+  }, [filteredSessions, programs, query, todayIso, nowMinutes, userLocation, venueById]);
+
+  const countsByCategory = useMemo(() => {
+    const map = new Map<Category, number>();
+    for (const item of allMatchingPrograms) {
+      map.set(item.program.category, (map.get(item.program.category) ?? 0) + 1);
+    }
+    return map;
+  }, [allMatchingPrograms]);
+
+  const programStats = useMemo(() => {
+    if (selectedCategories.length === 0) return allMatchingPrograms;
+    return allMatchingPrograms.filter((s) => selectedCategories.includes(s.program.category));
+  }, [allMatchingPrograms, selectedCategories]);
 
   const statsBySlug = useMemo(
-    () => new Map(programStats.map((s) => [s.program.slug, s])),
-    [programStats]
+    () => new Map(allMatchingPrograms.map((s) => [s.program.slug, s])),
+    [allMatchingPrograms]
   );
 
   const recentItems = useMemo(
@@ -136,6 +166,11 @@ export function ProgramsPage() {
     }
     return groups;
   }, [programStats]);
+
+  const combinedScheduleHref = useMemo(() => {
+    const serialized = serializeCategoriesParam(selectedCategories);
+    return serialized ? `/?categories=${encodeURIComponent(serialized)}#schedule` : '/#schedule';
+  }, [selectedCategories]);
 
   function renderNextSummary(s: Session | null) {
     if (!s) return null;
@@ -166,17 +201,31 @@ export function ProgramsPage() {
   return (
     <div id="programs-top" className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
       {/* Header */}
-      <div className="space-y-1.5">
-        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
-          Toronto Kids Drop-In Programs
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          {meta ? `${formatShortRange(meta.startDate, meta.endDate)} · ` : ''}
-          Showing {programStats.length} of {programs.length} kids &amp; family programs
-        </p>
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div className="space-y-1.5">
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+            Toronto Kids Drop-In Programs
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            {meta ? `${formatShortRange(meta.startDate, meta.endDate)} · ` : ''}
+            Showing {programStats.length} of {programs.length} kids &amp; family programs
+          </p>
+        </div>
+
+        <Link
+          id="programs-combined-schedule-link"
+          to={combinedScheduleHref}
+          className="inline-flex items-center gap-1.5 self-start rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-teal-700 sm:self-auto"
+        >
+          <CalendarDays className="h-3.5 w-3.5" />
+          {selectedCategories.length > 0
+            ? `View ${selectedCategories.join(' + ')} schedule today`
+            : 'View all options today near me'}
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
       </div>
 
-      {/* Search + Category Pills + Layout Toggle */}
+      {/* Search + Category Pills (multi-select) + Layout Toggle */}
       <div className="space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1">
@@ -226,38 +275,50 @@ export function ProgramsPage() {
           </div>
         </div>
 
-        {/* Category jump pills */}
-        <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+        {/* Multi-select category pills */}
+        <div
+          role="group"
+          aria-label="Filter programs by one or more categories"
+          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1"
+        >
           <button
+            id="programs-cat-all"
             type="button"
-            onClick={() => setSelectedCategory('all')}
+            aria-pressed={selectedCategories.length === 0}
+            onClick={() => setSelectedCategories([])}
             className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
-              selectedCategory === 'all'
+              selectedCategories.length === 0
                 ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
                 : 'border border-slate-200 bg-white text-slate-700 hover:border-teal-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
             }`}
           >
-            All ({programStats.length})
+            All ({allMatchingPrograms.length})
           </button>
           {CATEGORIES.map((cat) => {
-            const count = groupedByCategory.get(cat)?.length ?? 0;
-            const active = selectedCategory === cat;
+            const count = countsByCategory.get(cat) ?? 0;
+            const active = selectedCategories.includes(cat);
             return (
               <button
                 key={cat}
+                id={`programs-cat-${cat.toLowerCase().replace(/[^a-z]+/g, '-')}`}
                 type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                aria-pressed={active}
+                onClick={() => setSelectedCategories(toggleCategorySelection(selectedCategories, cat))}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors ${
                   active
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    ? 'bg-teal-600 text-white shadow-2xs'
                     : 'border border-slate-200 bg-white text-slate-700 hover:border-teal-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
                 }`}
               >
-                <span className="mr-1" aria-hidden="true">
-                  {CATEGORY_META[cat].emoji}
+                {active ? (
+                  <Check className="h-3 w-3 stroke-[3]" aria-hidden="true" />
+                ) : (
+                  <span aria-hidden="true">{CATEGORY_META[cat].emoji}</span>
+                )}
+                <span>{cat}</span>
+                <span className={active ? 'text-teal-100' : 'text-slate-400 dark:text-slate-500'}>
+                  ({count})
                 </span>
-                {cat}
-                {selectedCategory === 'all' ? ` (${count})` : ''}
               </button>
             );
           })}
@@ -265,7 +326,7 @@ export function ProgramsPage() {
       </div>
 
       {/* Your recently viewed programs */}
-      {recentItems.length > 0 && !query.trim() && selectedCategory === 'all' && (
+      {recentItems.length > 0 && !query.trim() && selectedCategories.length === 0 && (
         <section className="space-y-2.5 rounded-2xl border border-slate-200/80 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/70">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
